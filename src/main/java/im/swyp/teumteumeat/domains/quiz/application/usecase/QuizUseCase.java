@@ -396,6 +396,14 @@ public class QuizUseCase {
         }
     }
 
+    // 퀴즈 조회 시점용: 문서 소유자 확인 후 요약글의 퀴즈 세트를 보장한다 (생성 중이면 대기, 생성 실패면 재생성)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void ensureQuizzesForPdfSummary(Long documentId, Long userId, DocumentSummary documentSummary) {
+        Document document = documentService.getDocumentWithGoalAndUserById(documentId);
+        document.validateOwner(userId);
+        ensureQuizzesForPdfSummary(document, documentSummary);
+    }
+
     // 퀴즈 세트 생성 (PDF Document) - Document ID, 퀴즈 재생성
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void createQuizzesForPdfDocumentById(Long documentId, Long userId) {
