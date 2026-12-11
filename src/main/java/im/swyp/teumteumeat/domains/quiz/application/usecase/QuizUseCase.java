@@ -43,6 +43,7 @@ import im.swyp.teumteumeat.domains.quiz.domain.constant.QuizType;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
@@ -356,6 +357,43 @@ public class QuizUseCase {
                         quizDto.explanation(),
                         storedTopic,
                         difficulty));
+    }
+
+    // 요약글(summaryId) 단위 PDF 퀴즈 생성 락 키
+    private static String pdfQuizLockKey(Long documentSummaryId) {
+        return "lock:quiz:generation:summary:" + documentSummaryId;
+    }
+
+    // 해당 요약글의 퀴즈가 지금 생성 중인지 확인 (락을 획득하지 않음)
+    public boolean isGeneratingPdfQuizzes(Long documentSummaryId) {
+        return distributedLockFacade.isLocked(pdfQuizLockKey(documentSummaryId));
+    }
+
+    // 요약글의 퀴즈 세트가 존재하도록 보장한다 - 없을 때만 요약글 단위 락을 걸고 한 번 생성한다.
+    // 스트리밍 직후 비동기 생성과, 동기 요약글 API(구버전 iOS가 스트리밍 직후 호출)가 같은 요약글을 두고 겹쳐도
+    // 락 + Double-Check로 퀴즈 세트는 한 번만 생성되고, 늦게 온 쪽은 앞선 생성이 끝날 때까지 기다린다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void ensureQuizzesForPdfSummary(Document document, DocumentSummary documentSummary) {
+        Long summaryId = documentSummary.getId();
+        if (!quizService.getQuizzesByDocumentSummaryId(summaryId).isEmpty()) {
+            return;
+        }
+
+        // waitTime: 동기 API 요청이 앞선 생성을 기다리는 최대 시간 (클라이언트 요청 타임아웃 60초 이내)
+        // leaseTime -1: LLM 재시도·검증으로 생성 시간이 길어질 수 있어 고정 TTL 대신 watchdog 자동 연장 사용
+        Optional<Boolean> generated = distributedLockFacade.tryExecuteWithLock(pdfQuizLockKey(summaryId), 50, -1,
+                TimeUnit.SECONDS, () -> {
+                    // Double-Check: 락을 기다리는 사이 다른 요청이 이미 생성했을 수 있음
+                    if (!quizService.getQuizzesByDocumentSummaryId(summaryId).isEmpty()) {
+                        return false;
+                    }
+                    createQuizzesForPdfDocument(document, documentSummary);
+                    return true;
+                });
+
+        if (generated.isEmpty()) {
+            log.warn("PDF 퀴즈 생성 락 대기 시간 초과 (요약글 ID: {})", summaryId);
+        }
     }
 
     // 퀴즈 세트 생성 (PDF Document) - Document ID, 퀴즈 재생성
