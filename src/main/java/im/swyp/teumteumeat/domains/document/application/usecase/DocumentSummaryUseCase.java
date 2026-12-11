@@ -55,6 +55,17 @@ public class DocumentSummaryUseCase {
         DocumentGoalContext context = validateAndGetDocumentContext(userId, goalId, documentId);
         Document document = context.document();
 
+        // 최신 요약글의 퀴즈가 아직 없으면(비동기 생성 중 또는 생성 실패) 새 요약글을 만들지 않고,
+        // 그 요약글의 퀴즈를 보장한 뒤 그대로 반환한다.
+        // (구버전 iOS는 스트리밍 complete 직후 이 API를 호출하므로, 새로 만들면 요약글·퀴즈 세트가 중복 생성됨)
+        if (context.pendingSummary().isPresent()) {
+            DocumentSummary pendingSummary = context.pendingSummary().get();
+            quizUseCase.ensureQuizzesForPdfSummary(document, pendingSummary);
+
+            boolean isFirstTime = !userQuizService.hasSolvedAnyQuizEver(userId);
+            return DocumentMapper.toDocumentDetailResponse(document, pendingSummary, false, isFirstTime);
+        }
+
         String sectionContent = documentSectionService.resolveCurrentSectionContent(documentId, context.goal());
         String prompt = String.format(DocumentPrompt.GENERATE_PDF_SUMMARY.getTemplate(), sectionContent);
 
@@ -64,7 +75,7 @@ public class DocumentSummaryUseCase {
                 lockKey,
                 prompt,
                 (generatedContent) -> documentSummaryService.generateTitleAndSaveSummary(documentId, generatedContent),
-                (savedSummary) -> quizUseCase.createQuizzesForPdfDocument(document, savedSummary)
+                (savedSummary) -> quizUseCase.ensureQuizzesForPdfSummary(document, savedSummary)
                 );
 
         boolean isFirstTime = !userQuizService.hasSolvedAnyQuizEver(userId);
@@ -79,6 +90,13 @@ public class DocumentSummaryUseCase {
         DocumentGoalContext context = validateAndGetDocumentContext(userId, goalId, documentId);
         Document document = context.document();
 
+        // 최신 요약글의 퀴즈가 아직 생성 중이면 새 요약글을 만들지 않는다 (클라이언트는 QUIZ-003으로 기존 요약글 조회)
+        // 생성 중이 아닌데 퀴즈가 없는 경우(생성 실패)는 기존처럼 새 요약글 생성을 허용한다
+        if (context.pendingSummary().isPresent()
+                && quizUseCase.isGeneratingPdfQuizzes(context.pendingSummary().get().getId())) {
+            throw new BaseException(QuizResponseCode.UNSOLVED_QUIZ_EXISTS);
+        }
+
         String sectionContent = documentSectionService.resolveCurrentSectionContent(documentId, context.goal());
         String llmPrompt = String.format(DocumentPrompt.GENERATE_PDF_SUMMARY.getTemplate(), sectionContent);
 
@@ -92,7 +110,7 @@ public class DocumentSummaryUseCase {
                 (savedSummary) -> {
                     try {
                         log.info("백그라운드에서 퀴즈 생성 시작 (문서 ID: {})", documentId);
-                        quizUseCase.createQuizzesForPdfDocument(document, savedSummary);
+                        quizUseCase.ensureQuizzesForPdfSummary(document, savedSummary);
                         log.info("백그라운드 퀴즈 생성 완료 (문서 ID: {})", documentId);
                     } catch (Exception e) {
                         log.error("비동기 퀴즈 생성 중 에러 (문서 ID: {})", documentId, e);
@@ -133,7 +151,8 @@ public class DocumentSummaryUseCase {
         }
     }
 
-    private void checkQuotaAndUnsolvedQuizzes(Long userId, Long documentId) {
+    // 할당량과 안 푼 요약글을 검증하고, 퀴즈가 아직 없는 최신 요약글(비동기 생성 중 또는 생성 실패)이 있으면 반환
+    private Optional<DocumentSummary> checkQuotaAndUnsolvedQuizzes(Long userId, Long documentId) {
         UserEntity user = userService.getUserById(userId);
 
         if (!user.canSolveDailyQuiz()) {
@@ -144,10 +163,10 @@ public class DocumentSummaryUseCase {
         if (latestSummaryOpt.isPresent()) {
             DocumentSummary latestSummary = latestSummaryOpt.get();
 
-            // 정상: 생성된 퀴즈가 아예 없는 경우 (생성 실패 또는 비동기 지연 등) 예외를 발생시키지 않음
+            // 생성된 퀴즈가 아예 없는 경우 (생성 실패 또는 비동기 지연 등): 예외 대신 호출 측에서 처리하도록 반환
             List<Quiz> generatedQuizzes = quizService.getQuizzesByDocumentSummaryId(latestSummary.getId());
             if (generatedQuizzes.isEmpty()) {
-                return;
+                return Optional.of(latestSummary);
             }
 
 
@@ -159,6 +178,7 @@ public class DocumentSummaryUseCase {
                 throw new BaseException(QuizResponseCode.UNSOLVED_QUIZ_EXISTS);
             }
         }
+        return Optional.empty();
     }
 
     // 퀴즈 풀이 여부 검증 및 Document/Goal 반환
@@ -170,10 +190,11 @@ public class DocumentSummaryUseCase {
         Document document = documentService.getDocumentById(documentId);
         document.validateOwner(userId);
 
-        checkQuotaAndUnsolvedQuizzes(userId, documentId);
-        return new DocumentGoalContext(document, goal);
+        Optional<DocumentSummary> pendingSummary = checkQuotaAndUnsolvedQuizzes(userId, documentId);
+        return new DocumentGoalContext(document, goal, pendingSummary);
     }
 
-    private record DocumentGoalContext(Document document, Goal goal) {
+    // pendingSummary: 퀴즈가 아직 없는 최신 요약글 (없으면 empty)
+    private record DocumentGoalContext(Document document, Goal goal, Optional<DocumentSummary> pendingSummary) {
     }
 }
