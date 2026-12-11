@@ -114,7 +114,12 @@ public class UserQuizUseCase {
             if (quizzesUnsolved.isEmpty()) {
                 List<Quiz> allQuizzes = quizService.getQuizzesByDocumentSummaryId(latestSummary.getId());
                 if (allQuizzes.isEmpty()) {
-                    throw new BaseException(QuizResponseCode.QUIZ_GENERATING);
+                    // 퀴즈가 없으면 조회 시점에 보장 (생성 중이면 대기, 생성 실패면 재생성)
+                    quizUseCase.ensureQuizzesForPdfSummary(documentId, userId, latestSummary);
+                    quizzesUnsolved = quizService.getUnsolvedDocumentQuizzes(latestSummary.getId(), userId, quizCount);
+                    if (quizzesUnsolved.isEmpty()) {
+                        throw new BaseException(QuizResponseCode.QUIZ_GENERATING);
+                    }
                 }
             }
         } else {
