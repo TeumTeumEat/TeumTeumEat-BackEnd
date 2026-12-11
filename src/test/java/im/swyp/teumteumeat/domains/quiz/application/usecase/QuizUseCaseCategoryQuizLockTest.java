@@ -48,9 +48,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// 카테고리 퀴즈 보장(ensureQuizzesAvailable)이 공용 락 + Double-Check 헬퍼로 바뀐 뒤에도
-// 동시 요청(퀴즈 프리페치 + 퀴즈 조회 등)에서 부족분만 한 번 생성하는지 확인한다.
-// Redis 없이 확인하기 위해 DistributedLockFacade를 JVM 내 ReentrantLock 기반 가짜 락으로 대체한다.
+// 카테고리 퀴즈 동시 요청 시 부족분만 한 번 생성하는지 확인 (분산 락은 JVM 내 ReentrantLock으로 대체)
 class QuizUseCaseCategoryQuizLockTest {
 
     private static final long DOCUMENT_ID = 3L;

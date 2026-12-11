@@ -134,18 +134,13 @@ public class QuizUseCase {
         boolean isDefaultPrompt = rawTopic == null || rawTopic.isBlank();
         String targetTopic = isDefaultPrompt ? "전반적인 내용" : rawTopic;
 
-        // 아직 풀지 않은 퀴즈가 부족할 때만 부족분을 생성 (사용자·문서 단위 락)
         return generateIfInsufficient("lock:quiz:generation:" + documentId + ":" + userId, 30, 60, quizCount,
                 () -> quizService.getUnsolvedQuizzesByAttributes(documentId, userId, targetDifficulty, targetTopic,
                         quizCount),
                 remainingCount -> createQuizzesForDocument(documentId, userId, remainingCount));
     }
 
-    // 퀴즈가 needed개 미만일 때만 락을 걸고 생성한다. 카테고리·PDF 퀴즈 생성이 공용으로 쓴다.
-    // 1. 락 밖에서 확인: 충분하면 락 없이 바로 반환
-    // 2. 락 획득 후 Double-Check: 락을 기다리는 사이 다른 요청이 이미 채웠을 수 있음
-    // 3. 여전히 부족하면 부족한 개수를 넘겨 생성하고 다시 조회해 반환
-    // 락 대기 시간 초과 시에는 처음 조회한 목록을 반환한다.
+    // 퀴즈가 needed개 미만일 때만 락을 걸고 부족분을 생성 (락 획득 후 Double-Check)
     private List<Quiz> generateIfInsufficient(String lockKey, long waitTime, long leaseTime, int needed,
             Supplier<List<Quiz>> currentQuizzes, IntConsumer generate) {
         List<Quiz> before = currentQuizzes.get();
@@ -154,7 +149,7 @@ public class QuizUseCase {
         }
 
         return distributedLockFacade.tryExecuteWithLock(lockKey, waitTime, leaseTime, TimeUnit.SECONDS, () -> {
-            List<Quiz> current = currentQuizzes.get();
+            List<Quiz> current = currentQuizzes.get(); // Double-Check
             if (current.size() >= needed) {
                 return current;
             }
@@ -367,32 +362,25 @@ public class QuizUseCase {
                         difficulty));
     }
 
-    // 요약글(summaryId) 단위 PDF 퀴즈 생성 락 키
     private static String pdfQuizLockKey(Long documentSummaryId) {
         return "lock:quiz:generation:summary:" + documentSummaryId;
     }
 
-    // 해당 요약글의 퀴즈가 지금 생성 중인지 확인 (락을 획득하지 않음)
     public boolean isGeneratingPdfQuizzes(Long documentSummaryId) {
         return distributedLockFacade.isLocked(pdfQuizLockKey(documentSummaryId));
     }
 
-    // 요약글의 퀴즈 세트가 존재하도록 보장한다 - 없을 때만 요약글 단위 락을 걸고 한 번 생성한다.
-    // 스트리밍 직후 비동기 생성과, 동기 요약글 API(구버전 iOS가 스트리밍 직후 호출)가 같은 요약글을 두고 겹쳐도
-    // 락 + Double-Check로 퀴즈 세트는 한 번만 생성되고, 늦게 온 쪽은 앞선 생성이 끝날 때까지 기다린다.
+    // 요약글에 퀴즈가 없을 때만 한 세트 생성 (동시 요청은 앞선 생성이 끝날 때까지 대기)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void ensureQuizzesForPdfSummary(Document document, DocumentSummary documentSummary) {
         Long summaryId = documentSummary.getId();
-
-        // 퀴즈가 하나도 없을 때만 한 세트 생성
-        // waitTime 50초: 동기 API 요청이 앞선 생성을 기다리는 최대 시간 (클라이언트 요청 타임아웃 60초 이내)
-        // leaseTime -1: LLM 재시도·검증으로 생성 시간이 길어질 수 있어 고정 TTL 대신 watchdog 자동 연장 사용
+        // 대기 50초: 클라이언트 타임아웃(60초) 이내, leaseTime -1: 생성 시간이 길어질 수 있어 watchdog 자동 연장
         generateIfInsufficient(pdfQuizLockKey(summaryId), 50, -1, 1,
                 () -> quizService.getQuizzesByDocumentSummaryId(summaryId),
                 ignored -> createQuizzesForPdfDocument(document, documentSummary));
     }
 
-    // 퀴즈 조회 시점용: 문서 소유자 확인 후 요약글의 퀴즈 세트를 보장한다 (생성 중이면 대기, 생성 실패면 재생성)
+    // 퀴즈 조회 시점용 (문서 소유자 확인)
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void ensureQuizzesForPdfSummary(Long documentId, Long userId, DocumentSummary documentSummary) {
         ensureQuizzesForPdfSummary(getOwnedDocument(documentId, userId), documentSummary);
@@ -412,7 +400,6 @@ public class QuizUseCase {
         createQuizzesForPdfDocument(document, summary);
     }
 
-    // 문서를 Goal/User와 함께 조회하고 소유자를 확인
     private Document getOwnedDocument(Long documentId, Long userId) {
         Document document = documentService.getDocumentWithGoalAndUserById(documentId);
         document.validateOwner(userId);

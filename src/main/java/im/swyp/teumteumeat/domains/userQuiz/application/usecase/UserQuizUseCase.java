@@ -114,12 +114,9 @@ public class UserQuizUseCase {
             if (quizzesUnsolved.isEmpty()) {
                 List<Quiz> allQuizzes = quizService.getQuizzesByDocumentSummaryId(latestSummary.getId());
                 if (allQuizzes.isEmpty()) {
-                    // 퀴즈가 아직 없으면(비동기 생성 중 또는 생성 실패) 카테고리처럼 조회 시점에 보장한다.
-                    // 생성 중이면 같은 요약글 락을 기다렸다가 완성된 퀴즈를, 생성이 실패했으면 다시 생성해 반환
+                    // 퀴즈가 없으면 조회 시점에 보장 (생성 중이면 대기, 생성 실패면 재생성)
                     quizUseCase.ensureQuizzesForPdfSummary(documentId, userId, latestSummary);
                     quizzesUnsolved = quizService.getUnsolvedDocumentQuizzes(latestSummary.getId(), userId, quizCount);
-
-                    // 락 대기 시간 초과 등으로 여전히 없으면 기존처럼 생성 중으로 응답
                     if (quizzesUnsolved.isEmpty()) {
                         throw new BaseException(QuizResponseCode.QUIZ_GENERATING);
                     }

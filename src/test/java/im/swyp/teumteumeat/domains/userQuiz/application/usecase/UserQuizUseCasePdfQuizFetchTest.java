@@ -34,8 +34,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// PDF 퀴즈 조회(GET /user-quizzes, DOCUMENT) 시 최신 요약글의 퀴즈가 아직 없을 때의 동작을 확인한다.
-// 클라이언트가 스트리밍 QUIZ-003 fallback 등으로 퀴즈 생성 중에 조회해도, QUIZ-005 대신 생성 완료를 기다려 퀴즈를 받아야 한다.
+// PDF 퀴즈 조회 시 퀴즈가 아직 없으면 QUIZ-005 대신 생성을 보장해 반환하는지 확인
 class UserQuizUseCasePdfQuizFetchTest {
 
     private static final Long USER_ID = 1L;

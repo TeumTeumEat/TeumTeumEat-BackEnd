@@ -45,10 +45,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-// 요약글(summaryId) 단위 PDF 퀴즈 생성 락 + Double-Check 동작을 확인한다.
-// 스트리밍 직후 비동기 생성과 동기 요약글 API가 같은 요약글을 두고 동시에 들어와도 퀴즈 세트는 한 번만 생성되어야 한다.
-// Redis 없이 확인하기 위해 DistributedLockFacade를 JVM 내 ReentrantLock 기반 가짜 락으로 대체하고,
-// 실제 LLM 호출 대신 createQuizzesForPdfDocument를 지연 + 저장 흉내로 대체한다.
+// 같은 요약글에 PDF 퀴즈 생성이 동시에 요청돼도 한 번만 생성하는지 확인 (분산 락은 JVM 내 ReentrantLock으로 대체)
 class QuizUseCasePdfQuizLockTest {
 
     private static final long SUMMARY_ID = 10L;

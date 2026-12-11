@@ -33,9 +33,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-// 최신 요약글에 퀴즈가 아직 없을 때(비동기 생성 중 또는 생성 실패) 요약글 생성 API의 동작을 확인한다.
-// 구버전 iOS는 스트리밍 complete 직후 동기 API(POST /summary)를 호출하므로,
-// 이때 새 요약글을 만들지 않고 기존 요약글의 퀴즈를 보장해 돌려줘야 중복 생성이 생기지 않는다.
+// 최신 요약글에 퀴즈가 아직 없을 때 요약글 생성 API(동기·스트리밍)가 새 요약글을 중복 생성하지 않는지 확인
 class DocumentSummaryUseCasePendingSummaryTest {
 
     private static final Long USER_ID = 1L;
