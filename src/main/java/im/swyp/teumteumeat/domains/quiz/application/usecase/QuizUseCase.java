@@ -33,7 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.SneakyThrows;
 import java.util.function.BiFunction;
+import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 
 import im.swyp.teumteumeat.global.exception.BaseException;
 import im.swyp.teumteumeat.domains.goal.domain.constant.GoalResponseCode;
@@ -132,29 +134,31 @@ public class QuizUseCase {
         boolean isDefaultPrompt = rawTopic == null || rawTopic.isBlank();
         String targetTopic = isDefaultPrompt ? "전반적인 내용" : rawTopic;
 
-        // 아직 풀지 않은 퀴즈가 충분히 존재하는지 확인, 존재 시 퀴즈 추가 없이 퀴즈 리스트 반환
-        List<Quiz> priorityQuizzes = quizService.getUnsolvedQuizzesByAttributes(documentId, userId,
-                targetDifficulty, targetTopic, quizCount);
+        return generateIfInsufficient("lock:quiz:generation:" + documentId + ":" + userId, 30, 60, quizCount,
+                () -> quizService.getUnsolvedQuizzesByAttributes(documentId, userId, targetDifficulty, targetTopic,
+                        quizCount),
+                remainingCount -> createQuizzesForDocument(documentId, userId, remainingCount));
+    }
 
-        if (priorityQuizzes.size() >= quizCount) {
-            return priorityQuizzes;
+    // 퀴즈가 needed개 미만일 때만 락을 걸고 부족분을 생성 (락 획득 후 Double-Check)
+    private List<Quiz> generateIfInsufficient(String lockKey, long waitTime, long leaseTime, int needed,
+            Supplier<List<Quiz>> currentQuizzes, IntConsumer generate) {
+        List<Quiz> before = currentQuizzes.get();
+        if (before.size() >= needed) {
+            return before;
         }
 
-        String lockKey = "lock:quiz:generation:" + documentId + ":" + userId;
-        return distributedLockFacade.tryExecuteWithLock(lockKey, 30, 60, TimeUnit.SECONDS, () -> {
-            // 이중 체크(Double-Check): 락 획득 후 다시 한 번 개수 확인 (그 사이 다른 요청이 이미 채웠을 수 있음)
-            List<Quiz> currentQuizzes = quizService.getUnsolvedQuizzesByAttributes(documentId, userId,
-                    targetDifficulty, targetTopic, quizCount);
-
-            if (currentQuizzes.size() < quizCount) {
-                int remainingCount = quizCount - currentQuizzes.size();
-                createQuizzesForDocument(documentId, userId, remainingCount);
-
-                return quizService.getUnsolvedQuizzesByAttributes(documentId, userId,
-                        targetDifficulty, targetTopic, quizCount);
+        return distributedLockFacade.tryExecuteWithLock(lockKey, waitTime, leaseTime, TimeUnit.SECONDS, () -> {
+            List<Quiz> current = currentQuizzes.get(); // Double-Check
+            if (current.size() >= needed) {
+                return current;
             }
-            return currentQuizzes;
-        }).orElse(priorityQuizzes);
+            generate.accept(needed - current.size());
+            return currentQuizzes.get();
+        }).orElseGet(() -> {
+            log.warn("퀴즈 생성 락 대기 시간 초과: {}", lockKey);
+            return before;
+        });
     }
 
     // 퀴즈 Seeder용: 특정 문서에 대해 모든 난이도의 기본(전반적인 내용) 퀴즈가 없으면 생성
@@ -358,11 +362,34 @@ public class QuizUseCase {
                         difficulty));
     }
 
+    private static String pdfQuizLockKey(Long documentSummaryId) {
+        return "lock:quiz:generation:summary:" + documentSummaryId;
+    }
+
+    public boolean isGeneratingPdfQuizzes(Long documentSummaryId) {
+        return distributedLockFacade.isLocked(pdfQuizLockKey(documentSummaryId));
+    }
+
+    // 요약글에 퀴즈가 없을 때만 한 세트 생성 (동시 요청은 앞선 생성이 끝날 때까지 대기)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void ensureQuizzesForPdfSummary(Document document, DocumentSummary documentSummary) {
+        Long summaryId = documentSummary.getId();
+        // 대기 50초: 클라이언트 타임아웃(60초) 이내, leaseTime -1: 생성 시간이 길어질 수 있어 watchdog 자동 연장
+        generateIfInsufficient(pdfQuizLockKey(summaryId), 50, -1, 1,
+                () -> quizService.getQuizzesByDocumentSummaryId(summaryId),
+                ignored -> createQuizzesForPdfDocument(document, documentSummary));
+    }
+
+    // 퀴즈 조회 시점용 (문서 소유자 확인)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void ensureQuizzesForPdfSummary(Long documentId, Long userId, DocumentSummary documentSummary) {
+        ensureQuizzesForPdfSummary(getOwnedDocument(documentId, userId), documentSummary);
+    }
+
     // 퀴즈 세트 생성 (PDF Document) - Document ID, 퀴즈 재생성
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void createQuizzesForPdfDocumentById(Long documentId, Long userId) {
-        Document document = documentService.getDocumentWithGoalAndUserById(documentId);
-        document.validateOwner(userId);
+        Document document = getOwnedDocument(documentId, userId);
 
         validateGoal(document.getGoal(), userId, null);
 
@@ -371,6 +398,12 @@ public class QuizUseCase {
                 .orElseThrow(() -> new BaseException(QuizResponseCode.NOT_FOUND_QUIZ)); // or appropriate error
 
         createQuizzesForPdfDocument(document, summary);
+    }
+
+    private Document getOwnedDocument(Long documentId, Long userId) {
+        Document document = documentService.getDocumentWithGoalAndUserById(documentId);
+        document.validateOwner(userId);
+        return document;
     }
 
     @Transactional

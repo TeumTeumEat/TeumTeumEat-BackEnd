@@ -55,17 +55,23 @@ public class DocumentSummaryUseCase {
         DocumentGoalContext context = validateAndGetDocumentContext(userId, goalId, documentId);
         Document document = context.document();
 
-        String sectionContent = documentSectionService.resolveCurrentSectionContent(documentId, context.goal());
-        String prompt = String.format(DocumentPrompt.GENERATE_PDF_SUMMARY.getTemplate(), sectionContent);
+        // 퀴즈가 아직 없는 최신 요약글이 있으면 새로 만들지 않고 그 요약글의 퀴즈를 보장해 반환 (스트리밍 직후 재호출 시 중복 방지)
+        DocumentSummary documentSummary = context.pendingSummary().orElse(null);
+        if (documentSummary != null) {
+            quizUseCase.ensureQuizzesForPdfSummary(document, documentSummary);
+        } else {
+            String sectionContent = documentSectionService.resolveCurrentSectionContent(documentId, context.goal());
+            String prompt = String.format(DocumentPrompt.GENERATE_PDF_SUMMARY.getTemplate(), sectionContent);
 
-        String lockKey = "lock:document_summary:generation:" + documentId;
+            String lockKey = "lock:document_summary:generation:" + documentId;
 
-        DocumentSummary documentSummary = llmGenerationTemplate.executeSyncSummary(
-                lockKey,
-                prompt,
-                (generatedContent) -> documentSummaryService.generateTitleAndSaveSummary(documentId, generatedContent),
-                (savedSummary) -> quizUseCase.createQuizzesForPdfDocument(document, savedSummary)
-                );
+            documentSummary = llmGenerationTemplate.executeSyncSummary(
+                    lockKey,
+                    prompt,
+                    (generatedContent) -> documentSummaryService.generateTitleAndSaveSummary(documentId, generatedContent),
+                    (savedSummary) -> quizUseCase.ensureQuizzesForPdfSummary(document, savedSummary)
+                    );
+        }
 
         boolean isFirstTime = !userQuizService.hasSolvedAnyQuizEver(userId);
 
@@ -78,6 +84,12 @@ public class DocumentSummaryUseCase {
     public SseEmitter createSummaryStream(Long userId, Long goalId, Long documentId) {
         DocumentGoalContext context = validateAndGetDocumentContext(userId, goalId, documentId);
         Document document = context.document();
+
+        // 최신 요약글의 퀴즈가 생성 중이면 거절 (생성 실패로 퀴즈가 없는 경우는 기존처럼 새 생성 허용)
+        if (context.pendingSummary().isPresent()
+                && quizUseCase.isGeneratingPdfQuizzes(context.pendingSummary().get().getId())) {
+            throw new BaseException(QuizResponseCode.UNSOLVED_QUIZ_EXISTS);
+        }
 
         String sectionContent = documentSectionService.resolveCurrentSectionContent(documentId, context.goal());
         String llmPrompt = String.format(DocumentPrompt.GENERATE_PDF_SUMMARY.getTemplate(), sectionContent);
@@ -92,7 +104,7 @@ public class DocumentSummaryUseCase {
                 (savedSummary) -> {
                     try {
                         log.info("백그라운드에서 퀴즈 생성 시작 (문서 ID: {})", documentId);
-                        quizUseCase.createQuizzesForPdfDocument(document, savedSummary);
+                        quizUseCase.ensureQuizzesForPdfSummary(document, savedSummary);
                         log.info("백그라운드 퀴즈 생성 완료 (문서 ID: {})", documentId);
                     } catch (Exception e) {
                         log.error("비동기 퀴즈 생성 중 에러 (문서 ID: {})", documentId, e);
@@ -133,7 +145,8 @@ public class DocumentSummaryUseCase {
         }
     }
 
-    private void checkQuotaAndUnsolvedQuizzes(Long userId, Long documentId) {
+    // 퀴즈가 아직 없는 최신 요약글이 있으면 반환
+    private Optional<DocumentSummary> checkQuotaAndUnsolvedQuizzes(Long userId, Long documentId) {
         UserEntity user = userService.getUserById(userId);
 
         if (!user.canSolveDailyQuiz()) {
@@ -144,10 +157,10 @@ public class DocumentSummaryUseCase {
         if (latestSummaryOpt.isPresent()) {
             DocumentSummary latestSummary = latestSummaryOpt.get();
 
-            // 정상: 생성된 퀴즈가 아예 없는 경우 (생성 실패 또는 비동기 지연 등) 예외를 발생시키지 않음
+            // 생성된 퀴즈가 아예 없는 경우 (생성 실패 또는 비동기 지연 등)
             List<Quiz> generatedQuizzes = quizService.getQuizzesByDocumentSummaryId(latestSummary.getId());
             if (generatedQuizzes.isEmpty()) {
-                return;
+                return Optional.of(latestSummary);
             }
 
 
@@ -159,6 +172,7 @@ public class DocumentSummaryUseCase {
                 throw new BaseException(QuizResponseCode.UNSOLVED_QUIZ_EXISTS);
             }
         }
+        return Optional.empty();
     }
 
     // 퀴즈 풀이 여부 검증 및 Document/Goal 반환
@@ -170,10 +184,10 @@ public class DocumentSummaryUseCase {
         Document document = documentService.getDocumentById(documentId);
         document.validateOwner(userId);
 
-        checkQuotaAndUnsolvedQuizzes(userId, documentId);
-        return new DocumentGoalContext(document, goal);
+        Optional<DocumentSummary> pendingSummary = checkQuotaAndUnsolvedQuizzes(userId, documentId);
+        return new DocumentGoalContext(document, goal, pendingSummary);
     }
 
-    private record DocumentGoalContext(Document document, Goal goal) {
+    private record DocumentGoalContext(Document document, Goal goal, Optional<DocumentSummary> pendingSummary) {
     }
 }

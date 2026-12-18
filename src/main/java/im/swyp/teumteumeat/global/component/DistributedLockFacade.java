@@ -58,6 +58,13 @@ public class DistributedLockFacade {
     }
 
     /**
+     * 락 점유 여부만 확인 (락을 획득하지 않음)
+     */
+    public boolean isLocked(String lockKey) {
+        return redissonClient.getLock(lockKey).isLocked();
+    }
+
+    /**
      * 특정 키에 대해 TTL을 설정하며 저장을 시도(SETNX).
      * @param key 상태 키
      * @param ttlSeconds 유지 시간(초)
