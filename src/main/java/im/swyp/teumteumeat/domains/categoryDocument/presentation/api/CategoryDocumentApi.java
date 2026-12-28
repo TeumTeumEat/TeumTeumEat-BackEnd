@@ -52,6 +52,8 @@ public interface CategoryDocumentApi {
                                  - 클라이언트에서는 SSE 스트림을 구독하여 생성 상태를 사용자에게 로딩바 등으로 표시할 수 있습니다.
                                  - Accept 헤더를 `text/event-stream`으로 설정해야 합니다.
                                  - 요약글이 완성될 때까지 텍스트 청크 단위로 분할되어 연속적으로 스트리밍됩니다. (프록시 버퍼링 방지를 위해 응답 헤더에 'X-Accel-Buffering: no'가 포함됩니다.)
+                                 - 퀴즈는 스트림에 포함되지 않습니다. 스트리밍 종료 후 서버가 비동기로 생성하므로 별도의 생성 요청은 필요하지 않습니다.
+                                 - 퀴즈는 `GET /api/v1/user-quizzes?documentId={documentId}&documentType=CATEGORY`로 조회합니다. 생성 중이면 최대 30초까지 기다린 뒤 응답하며, 그래도 준비되지 않으면 빈 목록을 반환할 수 있으므로 잠시 후 다시 조회해야 합니다.
                                  """
         )
         @ApiResponseExplanations(
