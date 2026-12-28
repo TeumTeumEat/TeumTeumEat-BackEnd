@@ -36,6 +36,7 @@ public interface CategoryDocumentApi {
                         @ApiErrorResponseExplanation(exceptionCode = CommonResponseCode.class, name = "NOT_FOUND"),
                         @ApiErrorResponseExplanation(exceptionCode = GoalResponseCode.class, name = "GOAL_COMPLETED"),
                         @ApiErrorResponseExplanation(exceptionCode = QuizResponseCode.class, name = "TODAY_QUOTA_EXCEEDED"),
+                        @ApiErrorResponseExplanation(exceptionCode = CommonResponseCode.class, name = "TOO_MANY_REQUESTS"),
                         @ApiErrorResponseExplanation(exceptionCode = QuizResponseCode.class, name = "UNSOLVED_QUIZ_EXISTS")
                 })
         ResponseEntity<ApiResponse<CategoryDocumentResponse>> generateDocument(
@@ -60,6 +61,7 @@ public interface CategoryDocumentApi {
                         @ApiErrorResponseExplanation(exceptionCode = CommonResponseCode.class, name = "NOT_FOUND"),
                         @ApiErrorResponseExplanation(exceptionCode = GoalResponseCode.class, name = "GOAL_COMPLETED"),
                         @ApiErrorResponseExplanation(exceptionCode = QuizResponseCode.class, name = "TODAY_QUOTA_EXCEEDED"),
+                        @ApiErrorResponseExplanation(exceptionCode = CommonResponseCode.class, name = "TOO_MANY_REQUESTS"),
                         @ApiErrorResponseExplanation(exceptionCode = QuizResponseCode.class, name = "UNSOLVED_QUIZ_EXISTS")
                 })
         ResponseEntity<SseEmitter> generateDocumentStream(
