@@ -36,7 +36,7 @@ public class LlmGenerationTemplate {
                         postAction.accept(savedEntity);
                     }
                     return savedEntity;
-                }).orElseThrow(() -> new BaseException(CommonResponseCode.INTERNAL_SERVER_ERROR)
+                }).orElseThrow(() -> new BaseException(CommonResponseCode.TOO_MANY_REQUESTS)
         );
     }
 
