@@ -2,6 +2,7 @@ package im.swyp.teumteumeat.global.sse.component;
 
 import im.swyp.teumteumeat.global.sse.dto.EmitterDto;
 import im.swyp.teumteumeat.global.sse.dto.SseConnectResponse;
+import im.swyp.teumteumeat.global.sse.dto.SseResponse;
 import im.swyp.teumteumeat.global.sse.repository.EmitterRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,7 +38,11 @@ public class SseProvider {
         emitterRepository.save(emitterId, emitter);
 
         emitter.onCompletion(() -> emitterRepository.deleteById(emitterId));
-        emitter.onTimeout(() -> emitterRepository.deleteById(emitterId));
+        emitter.onTimeout(() -> {
+            emitterRepository.deleteById(emitterId);
+            // 종료하지 않으면 AsyncRequestTimeoutException이 발생
+            emitter.complete();
+        });
         emitter.onError((e) -> emitterRepository.deleteById(emitterId));
 
         // 503 에러를 방지하기 위한 더미 이벤트 전송
@@ -53,8 +58,13 @@ public class SseProvider {
     public void sendEvent(String key, String eventName, Object data) {
         // 전송 시점의 ID 생성
         String eventId = key + ID_DELIMITER + System.currentTimeMillis();
-        // 재연결을 위한 캐시 저장 (Last-Event-Id 사용)
-        emitterRepository.saveEventCache(eventId, new SseEvent(eventName, data));
+        if (closesConnection(data)) {
+            // 처리가 끝난 뒤 재연결하면 캐시 대신 최신 상태를 전송하므로 더 이상 필요하지 않음
+            emitterRepository.deleteAllEventCacheStartWithById(key + ID_DELIMITER);
+        } else {
+            // 재연결을 위한 캐시 저장 (Last-Event-Id 사용)
+            emitterRepository.saveEventCache(eventId, new SseEvent(eventName, data));
+        }
 
         // 현재 연결된 모든 emitter에 전송
         String searchPrefix = key + ID_DELIMITER;
@@ -95,7 +105,7 @@ public class SseProvider {
                 .collect(Collectors.joining(ID_DELIMITER));
     }
 
-    // 실제 SseEmitter를 통해 데이터를 전송
+    // 실제 SseEmitter를 통해 데이터를 전송하고, 마지막 이벤트이면 연결을 종료
     public void sendToClient(SseEmitter emitter, String emitterId, String eventId, String eventName, Object data) {
         try {
             emitter.send(SseEmitter.event()
@@ -103,6 +113,14 @@ public class SseProvider {
                     .name(eventName)
                     .data(data)
             );
+            if (closesConnection(data)) {
+                emitterRepository.deleteById(emitterId);
+                emitter.complete();
+            }
+        } catch (IllegalStateException e) {
+            // 구독 직후의 상태 전송과 상태 변경 이벤트가 겹치면 이미 종료된 연결에 전송될 수 있음
+            emitterRepository.deleteById(emitterId);
+            log.debug("SSE Connection Already Completed. id: {}", emitterId);
         } catch (IOException e) {
             emitterRepository.deleteById(emitterId);
             log.warn("SSE Connection Disconnected. id: {}", emitterId);
@@ -110,6 +128,10 @@ public class SseProvider {
     }
 
     /* HELPER METHOD */
+    private boolean closesConnection(Object data) {
+        return data instanceof SseResponse response && response.closesConnection();
+    }
+
     private String makeTimeIncludeId(String key) {
         return key + ID_DELIMITER + System.currentTimeMillis();
     }

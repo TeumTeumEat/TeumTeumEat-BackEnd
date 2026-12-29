@@ -40,6 +40,11 @@ public class InMemoryEmitterRepository implements EmitterRepository {
         return findAllStartWithById(eventCache, id);
     }
 
+    @Override
+    public void deleteAllEventCacheStartWithById(String id) {
+        eventCache.keySet().removeIf(key -> key.startsWith(id));
+    }
+
     /* HELPER METHOD */
     private <T> Map<String, T> findAllStartWithById(Map<String, T> map, String id) {
         return map.entrySet().stream()

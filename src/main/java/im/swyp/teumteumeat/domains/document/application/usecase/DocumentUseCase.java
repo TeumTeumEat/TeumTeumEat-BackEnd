@@ -23,6 +23,7 @@ import im.swyp.teumteumeat.global.sse.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.lang.Nullable;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -169,6 +170,8 @@ public class DocumentUseCase {
         documentService.deleteDocument(documentId);
     }
 
+    // 트랜잭션 안에서는 문서를 다시 조회해도 영속성 컨텍스트의 이전 상태가 반환되므로 트랜잭션 없이 실행
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SseEmitter subscribe(Long userId, Long goalId, Long documentId, @Nullable String lastEventId) {
         // 목표 인가
         Goal goal = goalService.getGoalById(goalId);
@@ -185,7 +188,9 @@ public class DocumentUseCase {
                 // 신규 구독이거나 재전송이 되지 않았을 때만 최신 상태를 반환
                 (dto) -> {
                     String emitterId = dto.id();
-                    documentNotificationService.sendSseEventToTarget(dto.emitter(), emitterId, document);
+                    // 인가 확인과 구독 등록 사이에 처리가 끝나면 완료 이벤트를 받지 못하므로 최신 상태를 다시 조회
+                    Document latestDocument = documentService.getDocumentById(documentId);
+                    documentNotificationService.sendSseEventToTarget(dto.emitter(), emitterId, latestDocument);
                 },
                 userId,
                 documentId);
