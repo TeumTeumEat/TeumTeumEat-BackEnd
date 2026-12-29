@@ -9,6 +9,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
+import reactor.core.Disposables;
 
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
@@ -50,18 +52,22 @@ public class LlmGenerationTemplate {
 
         SseEmitter sseEmitter = llmStreamProvider.createStreamEmitter(180_000L);
         StringBuilder generatedContent = new StringBuilder();
+        // subscribe()가 Disposable을 반환하기 전에 콜백이 실행될 수 있어 Swap으로 구독을 관리
+        Disposable.Swap subscription = Disposables.swap();
 
         // 한 글자씩 sse event로 전송
         try {
-            llmService.generateContentStream(prompt)
+            subscription.update(llmService.generateContentStream(prompt)
                 .subscribe(
                         parsedText -> {
                             try {
                                 sseEmitter.send(SseEmitter.event().name("message").data(parsedText));
                                 generatedContent.append(parsedText);
                             } catch (IOException e) {
+                                // 전송 실패 후 emitter 종료는 컨테이너가 처리하므로 completeWithError를 호출하지 않음
+                                log.info("클라이언트 연결 종료로 스트리밍 중단: {}", cooldownKey);
+                                subscription.dispose();
                                 distributedLockFacade.deleteCooldownKey(cooldownKey);
-                                sseEmitter.completeWithError(e);
                             }
                         },
                         error -> {
@@ -101,7 +107,7 @@ public class LlmGenerationTemplate {
                                     });
                         }
 
-                );
+                ));
     } catch (Exception e) {
         distributedLockFacade.deleteCooldownKey(cooldownKey);
         sseEmitter.completeWithError(e);
