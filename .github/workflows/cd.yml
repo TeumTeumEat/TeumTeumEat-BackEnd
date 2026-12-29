@@ -32,10 +32,9 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify Tag Is on Main Branch
+      - name: Verify Tag Is on Develop Branch
         if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          git branch -r --contains ${{ github.ref_name }} | grep -w 'origin/main'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/develop
 
       - name: Create and Stage Config Files
         run: |
