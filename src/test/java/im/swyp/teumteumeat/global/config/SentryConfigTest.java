@@ -20,8 +20,10 @@ import org.springframework.http.HttpInputMessage;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
+import java.io.IOException;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +67,27 @@ class SentryConfigTest {
 
         // when & then
         assertThat(callback.execute(new SentryEvent(wrapped), new Hint())).isNull();
+    }
+
+    @Test
+    @DisplayName("클라이언트 연결 종료 예외는 Sentry로 전송하지 않는다.")
+    void execute_whenClientDisconnected_thenDropEvent() {
+        // given
+        SentryEvent event = new SentryEvent(
+                new AsyncRequestNotUsableException("disconnected", new IOException("Broken pipe")));
+
+        // when & then
+        assertThat(callback.execute(event, new Hint())).isNull();
+    }
+
+    @Test
+    @DisplayName("Broken pipe라도 일반 IOException은 외부 연결 장애일 수 있으므로 그대로 전송한다.")
+    void execute_whenPlainBrokenPipe_thenKeepEvent() {
+        // given
+        SentryEvent event = new SentryEvent(new IOException("Broken pipe"));
+
+        // when & then
+        assertThat(callback.execute(event, new Hint())).isSameAs(event);
     }
 
     @Test
