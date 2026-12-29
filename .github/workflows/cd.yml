@@ -46,6 +46,7 @@ jobs:
           echo "${{ secrets.FIREBASE_KEY }}" | base64 --decode > configs/firebaseKey.json
           echo "" >> configs/.env
           echo "SPRING_PROFILE=${{ vars.SPRING_PROFILE }}" >> configs/.env
+          echo "SENTRY_RELEASE=${{ github.ref_type == 'tag' && github.ref_name || github.sha }}" >> configs/.env
 
       - name: Copy Config Files
         uses: appleboy/scp-action@v1
