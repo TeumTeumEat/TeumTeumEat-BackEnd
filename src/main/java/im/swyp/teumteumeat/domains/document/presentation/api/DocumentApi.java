@@ -56,7 +56,7 @@ public interface DocumentApi {
                               
                                   // 순서 상관없이 특정 status이 먼저 반환될 수 있음
                                   { "status": "PENDING" }
-                                  { "status": "PROCESSING", "remain_ms": 12000 }
+                                  { "status": "PROCESSING", "remain": 12000 }
                                   { "status": "COMPLETED" }
                                   { "status": "FAILED", "reason": "TIMEOUT" } // reason : TIMEOUT, SERVER_ERROR, ENCRYPTED_FILE
                               
@@ -72,7 +72,7 @@ public interface DocumentApi {
                               
                                   id:111:197:1772782439946
                                   event:document_processing_status
-                                  data:{ "status": "PROCESSING", "remain_ms": 12000 }
+                                  data:{ "status": "PROCESSING", "remain": 12000 }
                               
                                   id:111:197:1772782439949
                                   event:document_processing_status
