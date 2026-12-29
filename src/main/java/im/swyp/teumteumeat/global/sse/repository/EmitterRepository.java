@@ -18,4 +18,7 @@ public interface EmitterRepository {
 
     // 특정 식별자로 시작하는 모든 이벤트 캐시 조회 (유실 데이터 조회용)
     Map<String, Object> findAllEventCacheStartWithById(String id);
+
+    // 특정 식별자로 시작하는 모든 이벤트 캐시 삭제
+    void deleteAllEventCacheStartWithById(String id);
 }

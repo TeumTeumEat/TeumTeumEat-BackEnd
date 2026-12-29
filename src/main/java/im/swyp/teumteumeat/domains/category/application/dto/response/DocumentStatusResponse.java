@@ -46,4 +46,9 @@ public record DocumentStatusResponse(
     public String getStatus() {
         return status.name();
     }
+
+    @Override
+    public boolean closesConnection() {
+        return status == COMPLETED || status == FAILED;
+    }
 }
