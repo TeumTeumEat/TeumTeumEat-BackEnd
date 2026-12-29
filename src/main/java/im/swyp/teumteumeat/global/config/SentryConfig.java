@@ -12,6 +12,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.ErrorResponse;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 @Configuration
 public class SentryConfig {
@@ -21,6 +22,10 @@ public class SentryConfig {
     @Bean
     public SentryOptions.BeforeSendCallback sentryBeforeSendCallback() {
         return (event, hint) -> {
+            // 클라이언트 연결 종료. "Broken pipe" 메시지로 판별하면 DB·Redis 연결 장애까지 숨길 수 있어 예외 타입으로 판별
+            if (event.getThrowable() instanceof AsyncRequestNotUsableException) {
+                return null;
+            }
             HttpStatusCode status = resolveStatus(event.getThrowable());
             return status != null && status.is4xxClientError() ? null : event;
         };
