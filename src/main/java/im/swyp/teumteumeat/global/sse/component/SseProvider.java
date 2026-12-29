@@ -37,7 +37,11 @@ public class SseProvider {
         emitterRepository.save(emitterId, emitter);
 
         emitter.onCompletion(() -> emitterRepository.deleteById(emitterId));
-        emitter.onTimeout(() -> emitterRepository.deleteById(emitterId));
+        emitter.onTimeout(() -> {
+            emitterRepository.deleteById(emitterId);
+            // 종료하지 않으면 AsyncRequestTimeoutException이 발생
+            emitter.complete();
+        });
         emitter.onError((e) -> emitterRepository.deleteById(emitterId));
 
         // 503 에러를 방지하기 위한 더미 이벤트 전송
